@@ -1,0 +1,271 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,user-scalable=no"><title>Rainbow Run 3D</title>
+<style>
+*{box-sizing:border-box;touch-action:none;user-select:none}
+body{margin:0;overflow:hidden;font:900 18px 'Trebuchet MS',sans-serif;color:#39205f;background:#74ddff}
+canvas,section{position:absolute;inset:0;width:100%;height:100%}
+section{display:flex;align-items:center;flex-direction:column;pointer-events:none}
+[hidden]{display:none!important}
+button,.pill{font:inherit;color:inherit;background:white;border:solid 4px white;border-radius:50px;box-shadow:0 5px #533086,0 9px 0 #34145630;padding:9px 20px}
+button{pointer-events:auto;cursor:pointer;transition:transform .12s}
+button:hover{transform:scale(1.06)}button:active{transform:translateY(4px)}
+h1{margin:4vh 0 0;font:bold min(14vh,15vw) Impact,'Arial Black',sans-serif;letter-spacing:-.04em;color:white;filter:drop-shadow(0 6px #4f2888) drop-shadow(0 0 3px #552486);-webkit-text-stroke:min(1.4vh,1.45vw) white;paint-order:stroke;transform:rotate(-4deg)}
+i{display:inline-block;font-style:normal}i:nth-child(odd){transform:translateY(-.05em) rotate(-6deg)}
+#choose{position:absolute;top:55%;display:flex;width:min(64vh,92vw);justify-content:space-between}
+#choose button,#pause{width:54px;height:54px;padding:0;font-size:27px}
+#bottom{position:absolute;bottom:3vh;display:grid;justify-items:center;gap:2vh}
+#play{background:linear-gradient(#fff479,#ffba19);font-size:clamp(20px,4vh,36px);padding:.24em 1.6em;letter-spacing:.04em;box-shadow:0 6px #dd680f,0 10px #592989}
+#help,#detail{text-align:center;color:white;text-shadow:0 2px 3px #37144e;background:#382063bd;padding:6px 18px;border-radius:24px;font-size:clamp(12px,2vh,18px)}
+#detail{margin-top:2vh;font-size:clamp(16px,3vh,26px)}
+#hud{display:flex;flex-direction:row;justify-content:space-between;align-items:flex-start;padding:3vh 3vw;font-size:clamp(13px,2.5vh,22px)}
+#bar{height:10px;background:#e6ddff;border-radius:9px;overflow:hidden;margin-top:5px}#fill{height:100%;background:linear-gradient(90deg,#ff4679,#ffba22,#52dfab,#7981ff)}
+#touch{position:absolute;bottom:4vh;width:94%;display:none;justify-content:space-between}
+@media(pointer:coarse){#touch{display:flex}#help{display:none}#bottom{bottom:6vh}}
+@media(max-width:600px){#hud{font-size:13px}.pill{padding:7px 8px}#pause{width:42px;height:42px;font-size:20px}}#cue{position:absolute;top:17%;left:50%;transform:translateX(-50%);color:white;text-shadow:0 2px #5b2551;padding:5px 16px;border-radius:25px;border:3px solid white;font-size:16px}</style>
+<canvas id=c></canvas>
+<section id=menu><h1 id=logo></h1><div id=detail></div>
+<div id=choose><button aria-label="Previous runner">&#9664;</button><button aria-label="Next runner">&#9654;</button></div>
+<div id=bottom><button id=play>PLAY</button><div id=help>WASD / arrows to steer &nbsp; &bull; &nbsp; Space to jump &nbsp; &bull; &nbsp; R to retry</div></div></section>
+<section id=hud hidden><div class=pill><span id=zone></span><div id=bar><div id=fill></div></div></div><div class=pill id=points></div><button id=pause aria-label=Pause>II</button>
+<div id=touch><div id=pad><div id=stick></div></div><button id=jump>JUMP</button></div></section>
+<style>#pad{width:112px;height:112px;border-radius:50%;border:4px solid white;background:#44286955;pointer-events:auto;display:grid;place-items:center}#stick{width:48px;height:48px;background:white;box-shadow:0 4px #522689;border-radius:50%}#touch{align-items:center}#jump{height:72px;background:#ffdc42}#detail{font-size:clamp(13px,2vh,19px)}@media(pointer:coarse){#bottom{bottom:3vh}}</style>
+<script>
+'use strict';
+const $=s=>document.getElementById(s),c=$('c'),gl=c.getContext('webgl2',{antialias:true,alpha:true});
+if(!gl){$('menu').innerHTML='<p>Enable WebGL 2 in your browser to play Rainbow Run.</p>';throw Error('WebGL2')}
+const {sin,cos,PI,max,min,abs,pow}=Math, tau=2*PI;
+const prog=gl.createProgram();
+function shader(type,src){let s=gl.createShader(type);gl.shaderSource(s,'#version 300 es\n'+src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));gl.attachShader(prog,s)}
+shader(gl.VERTEX_SHADER,`
+layout(location=0) in vec2 uv;
+layout(location=1) in vec3 origin;
+layout(location=2) in vec3 scale;
+layout(location=3) in vec3 rot;
+layout(location=4) in vec4 tint;
+uniform vec4 cam;
+uniform vec3 view;
+uniform vec3 fog;
+out vec3 color;
+mat2 R(float a){return mat2(cos(a),sin(a),-sin(a),cos(a));}
+vec3 spin(vec3 v){v.xy=R(rot.z)*v.xy;v.yz=R(rot.x)*v.yz;v.xz=R(rot.y)*v.xz;return v;}
+vec3 sp(vec3 v,float p){return sign(v)*pow(abs(v),vec3(p));}
+void main(){
+ float a=uv.x*6.283185,b=(uv.y-.5)*3.141592;
+ vec3 v=vec3(sin(a)*cos(b),sin(b),cos(a)*cos(b));
+ float e=abs(tint.w);
+ v=mix(v,vec3(0.),lessThan(abs(v),vec3(.00001))); vec3 p=spin(sp(v,e)*scale)+origin;
+ vec3 n=normalize(spin(sp(v,2.-e)/scale));
+ vec3 eye=cam.xyz-p;
+ vec2 q=R(-cam.w)*vec2(-eye.y,eye.z);
+ gl_Position=vec4(-eye.x*view.x,q.x*view.y,q.y*1.002-.2,q.y);
+ vec3 l=normalize(vec3(-.52,.88,.48));
+ float d=dot(n,l);
+ vec3 col=tint.rgb*(vec3(.72,.68,.82)+max(d,0.)*vec3(.36,.39,.27)+.09*d);
+ col+=.14*pow(max(dot(n,normalize(l+normalize(eye))),0.),20.)+.09*pow(1.-max(dot(n,normalize(eye)),0.),3.);
+ if(tint.w<0.)col=tint.rgb;
+ color=mix(col,fog,smoothstep(13.,52.,eye.z)*.97);
+}`);
+shader(gl.FRAGMENT_SHADER,`precision highp float;in vec3 color;out vec4 outColor;void main(){outColor=vec4(color,1.);}`);
+gl.linkProgram(prog);gl.useProgram(prog);gl.enable(gl.DEPTH_TEST);
+let verts=[],indices=[],N=20,M=14;
+for(let j=0;j<=M;j++)for(let i=0;i<=N;i++){verts.push(i/N,j/M);let k=j*(N+1)+i;if(i<N&&j<M)indices.push(k,k+1,k+N+1,k+1,k+N+2,k+N+1)}
+function buffer(target,arr){gl.bindBuffer(target,gl.createBuffer());gl.bufferData(target,arr,gl.STATIC_DRAW)}
+buffer(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices));buffer(gl.ARRAY_BUFFER,new Float32Array(verts));
+gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+let data=new Float32Array(13*4000),count=0;
+buffer(gl.ARRAY_BUFFER,data);
+for(let i=1;i<=4;i++){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,i===4?4:3,gl.FLOAT,false,52,(i-1)*12);gl.vertexAttribDivisor(i,1)}
+let group=null;
+function ball(x,y,z,w,h,d,col,e=1,rx=0,ry=0,rz=0){
+ if(group){let [X,Y,Z,s,a]=group;let u=x*cos(a)-z*sin(a);z=Z+s*(x*sin(a)+z*cos(a));x=X+s*u;y=Y+y*s;w*=s;h*=s;d*=s;ry+=a}
+ data.set([x,y,z,w,h,d,rx,ry,rz,(col>>16)/255,((col>>8)&255)/255,(col&255)/255,e],13*count++)
+}
+const white=0xfffaff,ink=0x351e49,pink=0xff3984,gold=0xffc41c,blue=0x2960ea,mint=0x18dab3;
+function box(x,y,z,w,h,d,col,e=.24){ball(x,y,z,w,h,d,col,e)}
+function dot(x,y,z,r,col){ball(x,y,z,r,r,r,col)}
+let boy=false,mode='menu',clock=0,dist=0,x=0,z=0,y=0,vx=0,vz=0,vy=0,level=0,turn=0,ground=0,camY=0,elapsed=0,checkpoint=0,fall=0,grace=0,buffered=0,ax=0,az=0;
+const keys=new Set();
+function hero(){
+ let show=mode==='menu'||mode==='win',run=!show&&ground>=0&&Math.hypot(vx,vz)>.2,phase=dist*1.52,air=ground<0,h=y-camY;
+ let coat=boy?0x2087ff:pink,hood=boy?0xff8625:0xfc559d,hair=boy?0x542344:0x661d52,skin=0xffb07b;
+ if(ground>=0) ball(x,h+.017,0,.52,.015,.42,0x935f8b,-1);
+ group=[x,h+(run?.056*abs(sin(phase)):.03*sin(clock*3)),0,show?1.12:1,turn+(show?.17*sin(clock*1.6):vx*.048)];
+ for(let s of [-1,1]){
+ let a=air?s*.86:run?s*.78*sin(phase):s*.07;
+ let z=.37*sin(a),y=.61-.37*cos(a);
+ ball(s*.19,.61-.19*cos(a),z*.5,.136,.27,.14,0x4b2a88,1,-a);
+ ball(s*.19,y,z+.05,.17,.155,.23,coat,.65);
+ ball(s*.19,y-.093,z+.06,.18,.075,.24,white,.55);
+ let lift=air?1.95:show&&s===1?1.88+.18*sin(clock*6):.32;
+ let dx=s*(.29+.36*sin(lift)),dy=.99-.36*cos(lift)*cos(a),dz=-.36*sin(a);
+ ball((dx+s*.29)/2,(dy+.99)/2,dz/2,.13,.26,.13,coat,1,a,0,s*lift);
+ dot(dx,dy,dz,.135,skin);
+ }
+ ball(0,.83,0,.39,.4,.31,coat,.76);
+ ball(0,.87,.24,.25,.24,.09,white);
+ box(0,.84,-.29,.32,.32,.15,0x672cc6,.48);
+ box(0,.8,-.42,.26,.19,.06,0x9955ff,.55);
+ box(0,.85,-.49,.125,.04,.02,white);
+ ball(0,1.14,0,.46,.145,.4,gold);
+ let Y=1.62+.025*sin(clock*4);
+ ball(0,Y,0,.655,.61,.565,hood,.85);
+ for(let s of [-1,1]){
+ let a=-s*(boy?.55:.22+.12*sin(phase));
+ ball(s*.36,Y+(boy?.48:.65),-.05,boy?.185:.15,boy?.26:.415,.135,hood,1,0,0,a);
+ ball(s*.36,Y+(boy?.49:.66),.036,.094,boy?.17:.32,.067,boy?ink:0xffb4d5,1,0,0,a);
+ if(!boy)dot(s*.54,Y-.33,.08,.164,hair);
+ }
+ ball(0,Y,.304,.59,.526,.34,white);
+ ball(0,Y-.01,.36,.545,.48,.33,hair);
+ ball(0,Y-.067,.425,.49,.39,.294,skin);
+ for(let s of [-1,1]){
+ ball(s*.21,Y-.065,.696,.052,.099*(sin(clock*2.2)>.986?.12:1),.033,ink);
+ dot(s*.21-.012,Y-.026,.722,.016,white);
+ ball(s*.315,Y-.168,.648,.078,.036,.023,0xff6472);
+ ball(s*.198,Y+.255,.623,.26,.114,.093,hair,1,0,0,s*.36);
+ }
+ ball(0,Y-.197,.707,.074,.055,.018,ink);
+ ball(0,Y-.168,.71,.08,.033,.02,skin);
+ dot(0,Y+.32,-.49,.115,gold);
+ group=null;
+}
+const colors=[0xff416d,0xff8824,0xffd634,0x39e982,0x30bfff,0x9253ff],names=['Jelly Forest','Mango Desert','Snowdrop Peaks'];
+const sky=['#42caff','#ff9378','#9194ff'],mist=['#fff6db','#fff1b9','#ffeaff'],grass=[0x82df4c,0xffce60,0xe6faff],road=[0xffb779,0xff965e,0x94c6fc];
+// centre, start, end, half-width, elevation, movement, obstacle
+const route=[
+[0,-5,6,3,0],[0,6,14,1.18,0],[1.5,16,21,1.8,.65],[-.5,23,28,1.55,1.3],
+[0,30,42,3.4,2,0,'slide'],[-1.8,42,51,.96,2],[-2,53,58,1.45,2.8],
+[0,60,68,3.2,3.5],[1.3,70,75,1.52,4.2,1.3],[2,77,86,.94,4.9],
+[0,88,101,3.5,5.6,0,'swing'],[-2,103,108,1.25,6.3],[.6,110,115,1.35,7,1.25],
+[0,117,125,3.3,7.7],[-1.7,127,136,.87,8.4],[0,138,151,3.6,9.1,0,'slide'],
+[2,153,157,1.3,9.8,1.1],[0,159,164,1.32,10.5],[-2,166,172,.9,11.2],
+[0,174,187,3.4,11.9,0,'swing'],[1.4,189,195,.82,12.6],[0,197,208,3.6,13.3]];
+const finish=201,checks=[0,7,13],center=(i,t=elapsed)=>route[i][0]+(route[i][5]||0)*sin(t*1.47+i);
+function hazard(i){
+ let [a,b,e,w,h,m,type]=route[i],p=sin(elapsed*(i>13?2:1.55)+i);
+ return type==='slide'?[2.23*p,(b+e)/2,h+1.17,.84]:[3.4*sin(p*.98),(b+e)/2,h+4.34-3.4*cos(p*.98),.94]
+}
+function world(){
+ let show=mode==='menu'||mode==='win';
+ for(let i=0;i<26;i++){
+ let X=sin(i*23)*24,Y=cos(i*13)*6-3,Z=(z*.36+i*13)%47-41;
+ if(abs(X)<6)Y-=10;
+ for(let j=-1;j<=1;j++)ball(X+j*1.65,Y+(j?0:.5),Z,2.1,j?.85:1.4,1.7,white);
+ }
+ for(let i=0;i<36;i++){
+ let X=(i%2?1:-1)*(7+abs(sin(i*11))*21),Z=(z*.78+i*13)%49-40,Y=-10-5*cos(i*7);
+ box(X,Y-6,Z,2,6,2,[0x6786e3,0x955ae4,0x24bdda][i%3],.18);
+ box(X,Y,Z,2.1,.28,2.1,white);
+ for(let j=1;j<5;j++)box(X,Y-j*1.6,Z,2.01,.22,2.01,0x85dfff)
+ }
+ for(let i=0;i<9;i++){
+ let X=(i%2?1:-1)*(11+3*sin(i*7.1)),Y=1+sin(i*17+clock*.5)*3,Z=(z*.45+i*16)%45-38;
+ ball(X,Y,Z,1.38,1.8,1.38,colors[i%6]);box(X,Y-2.14,Z,.48,.38,.48,0xba642d);
+ for(let q of [-1,1])box(X+q*.4,Y-1.62,Z,.036,.52,.036,ink)
+ }
+ if(show){
+ box(0,-.35,0,3,.35,3,0xffb779);
+ for(let i=0;i<6;i++)for(let j=0;j<=32;j++){
+ let a=j*PI/32,r=10.6-i*.52;ball(r*cos(a),r*sin(a)-.1,-19,.31,.59,.32,colors[i],-.42,0,0,a)}
+ return}
+ for(let i=0;i<route.length;i++){
+ let [,b,e,w,H,m,type]=route[i];if(e<z-4||b>z+41)continue;
+ let X=center(i),Z=z-(b+e)/2,d=(e-b)/2,Y=H-camY,col=checks.includes(i)?mint:m?0xff62bd:w<1.3?0xffb02e:colors[(i+4)%6];
+ box(X,Y-.37,Z,w,.35,d,col,.15);
+ box(X,Y-.08,Z,w,.08,d,checks.includes(i)?0x76ffcb:m?0xffa7db:w<1.3?0xffda63:0xffecd4,.14);
+ for(let s of [-1,1])box(X+s*(w-.07),Y+.004,Z,.065,.012,d-.05,col,.13);
+ if(checks.includes(i)||i===21){
+ for(let s of [-1,1]){box(X+s*(w-.28),Y+1.8,Z,.09,1.8,.09,white);box(X+s*(w-.28)+.37,Y+3.28,Z,.38,.27,.055,pink)}
+ if(i===21)for(let k=0;k<14;k++)for(let j=0;j<3;j++)box((k-6.5)*.5,Y+.015,z-finish+j*.5,.25,.018,.25,(k+j)%2?white:ink)
+ }
+ if(!type)continue;
+ let [u,v,q,r]=hazard(i);q-=camY;
+ if(type==='slide'){
+ box(0,Y+.02,Z,w,.02,.12,ink);box(u,q,Z,r,1.17,.59,0xff275a);
+ for(let j of [-1,1])box(u,q+j*.68,Z,r+.018,.112,.61,white);
+ }else{
+ for(let s of [-1,1])box(s*w,Y+2.24,Z,.13,2.24,.13,ink);
+ box(0,Y+4.45,Z,w+.13,.14,.14,blue);
+ let a=Math.atan2(u,Y+4.34-q);
+ ball(u/2,(Y+4.34+q)/2,Z,.075,1.7,.075,ink,.35,0,0,a);
+ dot(u,q,Z,r,0xff2458);ball(u,q,Z,r+.02,.18,r+.02,white)
+ }
+ }
+}
+function screen(m){
+ mode=m;keys.clear();ax=az=0;$('stick').style.transform='none';
+ $('hud').hidden=m!=='run';$('menu').hidden=m==='run';$('choose').hidden=m!=='menu';
+ $('logo').innerHTML=[...({menu:'RAINBOW RUN',win:'SUMMIT!',pause:'PAUSED'}[m]||'')].map((ch,i)=>'<i style="color:#'+colors[i%6].toString(16)+'">'+(ch===' '?'&nbsp;':ch)+'</i>').join('');
+ $('detail').textContent=m==='menu'?'SKY CLIMB':Math.floor(z)+' m / '+finish+' m';
+ $('play').textContent=m==='pause'?'RESUME':m==='menu'?'PLAY':'PLAY AGAIN'
+}
+function reset(){
+ ground=checkpoint;x=center(ground);z=ground?route[ground][1]+2:0;camY=y=route[ground][4];vx=vz=vy=fall=grace=buffered=0;level=checks.indexOf(ground);turn=PI
+}
+
+function play(){if(mode!=='pause'){checkpoint=elapsed=dist=0;reset()}screen('run')}
+function pause(){if(mode==='run')screen('pause');else if(mode==='pause')play()}
+$('play').onclick=play;$('pause').onclick=pause;
+document.querySelectorAll('#choose button').forEach(b=>b.onclick=()=>boy=!boy);
+onkeydown=e=>{
+ if(e.ctrlKey||e.metaKey||e.altKey)return;
+ let k=e.code;if(!/^(Arrow(Up|Down|Left|Right)|Key[WASDRP]|Space|Enter|Escape)$/.test(k))return;
+ e.preventDefault();if(e.repeat)return;
+ if(k==='Escape'||k==='KeyP')return pause();
+ if(mode!=='run'){if(k==='Space'||k==='Enter')play();else if(mode==='menu')boy=!boy;return}
+ if(k==='KeyR')return reset();if(k==='Space')buffered=.16;keys.add(k)
+};
+onkeyup=e=>keys.delete(e.code);onblur=()=>{if(mode==='run')pause()};
+$('jump').onpointerdown=()=>buffered=.16;
+let pad=$('pad');
+pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);pad.onpointermove(e)};
+pad.onpointermove=e=>{if(!pad.hasPointerCapture(e.pointerId))return;let r=pad.getBoundingClientRect(),dx=e.clientX-r.left-r.width/2,dz=r.top+r.height/2-e.clientY,k=max(37,Math.hypot(dx,dz));ax=dx/k;az=dz/k;$('stick').style.transform='translate('+ax*33+'px,'+(-az*33)+'px)'};
+pad.onlostpointercapture=()=>{ax=az=0;$('stick').style.transform='none'};
+function update(dt){
+ elapsed+=dt;
+ if(fall){fall-=dt;y-=dt*9;turn+=dt*12;if(fall<=0)reset();return}
+ let held=(a,b)=>+(keys.has(a)||keys.has(b)),dx=ax+held('ArrowRight','KeyD')-held('ArrowLeft','KeyA'),dz=az+held('ArrowUp','KeyW')-held('ArrowDown','KeyS');
+ let speed=6.55/max(1,Math.hypot(dx,dz)),blend=1-Math.exp(-(ground>=0?16:8)*dt);
+ vx+=(dx*speed-vx)*blend;vz+=(dz*speed-vz)*blend;
+ if(ground>=0){x+=center(ground)-center(ground,elapsed-dt);grace=.095}
+ if(buffered>0&&grace>0){vy=8.8;ground=-1;grace=buffered=0}
+ buffered-=dt;grace-=dt;
+ x+=vx*dt;z=max(-4.6,z+vz*dt);dist+=Math.hypot(vx,vz)*dt;
+ let old=y;vy-=21*dt;y+=vy*dt;ground=-1;
+ for(let i=0;i<route.length;i++){
+ let [,b,e,w,H,m,type]=route[i];if(z<b-.06||z>e+.06)continue;
+ if(vy<=0&&old>=H-.001&&y<=H&&abs(x-center(i))<=w+.05){
+ ground=i;y=H;vy=0;if(checks.includes(i)&&i>checkpoint){checkpoint=i;level=checks.indexOf(i)}
+ }
+ if(type){
+ let [u,v,q,r]=hazard(i);
+ if(type==='slide'?abs(x-u)<r+.32&&abs(z-v)<.9&&y<H+2.34:Math.hypot(x-u,z-v,max(0,y+.35-q,q-y-1.72))<r+.32){fall=.45;ground=-1;return}
+ }
+ }
+ if(ground>=0)camY+=(y-camY)*(1-Math.exp(-dt*9));
+ if(y<camY-4)fall=.24;
+ if(z>=finish&&ground===21){x=turn=0;camY=y;screen('win')}
+}
+
+let prev=0;
+function frame(now){
+ let dt=min(.06,(now-prev)/1000);prev=now;
+ if(mode!=='pause')clock+=dt;
+ if(mode==='run'){for(let n=0;n<6&&mode==='run';n++)update(dt/6)}
+ let W=innerWidth,H=innerHeight,A=W/H,S=min(devicePixelRatio,1600/W,1100/H);
+ if(c.width!==Math.floor(W*S)||c.height!==Math.floor(H*S)){c.width=W*S;c.height=H*S;gl.viewport(0,0,c.width,c.height)}
+ c.style.background='linear-gradient('+sky[level]+','+mist[level]+' 60%)';
+ let show=mode==='menu'||mode==='win',f=show?2.09:min(1.93,A*2.12);
+ let uni=n=>gl.getUniformLocation(prog,n);
+ gl.uniform4f(uni('cam'),show?0:x*.77,show?1.54:5.65,show?6.1:6.45,show?-.03:.42);
+ gl.uniform3f(uni('view'),f/A,f,0);gl.uniform3f(uni('fog'),1,.95,.92);
+ gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);count=0;
+ world();hero();
+ gl.bufferSubData(gl.ARRAY_BUFFER,0,data,0,count*13);gl.drawElementsInstanced(gl.TRIANGLES,indices.length,gl.UNSIGNED_SHORT,0,count);
+ $('zone').textContent=['Cloud Walk','Sunset Swing','Ice Summit'][level];$('fill').style.width=min(100,max(0,z/finish*100))+'%';$('points').textContent=Math.floor(max(0,z))+' / '+finish+' m';
+ requestAnimationFrame(frame)
+}
+screen('menu');requestAnimationFrame(frame)
+</script></html>
+
+
+
